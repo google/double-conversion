@@ -3901,6 +3901,47 @@ TEST(StringToDoubleOctalString) {
            StrToD("-01234567 foo", flags, Double::NaN(),
                   &processed, &all_used));
   CHECK_EQ(10, processed);
+
+  // An integer part of two or more zeroes ("00", "000") is an octal prefix
+  // like "01", so a '.' or an exponent after it is trailing junk. A single
+  // "0" is still the integer part of a decimal number.
+  flags = StringToDoubleConverter::ALLOW_OCTALS;
+  CHECK_EQ(Double::NaN(), StrToD("00.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(Double::NaN(), StrToD("00e2", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(Double::NaN(), StrToD("-000.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(0.5, StrToD("0.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  CHECK_EQ(8.5, StrToD("008.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  flags = StringToDoubleConverter::ALLOW_OCTALS |
+      StringToDoubleConverter::ALLOW_TRAILING_JUNK;
+  CHECK_EQ(0.0, StrToD("00.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(2, processed);
+
+  CHECK_EQ(0.0, StrToD("00e2", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(2, processed);
+
+  CHECK_EQ(-0.0, StrToD("-000.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(4, processed);
+
+  CHECK_EQ(0.5, StrToD("0.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  flags = StringToDoubleConverter::ALLOW_OCTALS |
+      StringToDoubleConverter::ALLOW_TRAILING_SPACES;
+  CHECK_EQ(0.0, StrToD("00  ", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  CHECK_EQ(Double::NaN(), StrToD("00.5 ", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
 }
 
 
@@ -6206,6 +6247,47 @@ TEST(StringToFloatOctalString) {
            StrToF("-01234567 foo", flags, Single::NaN(),
                   &processed, &all_used));
   CHECK_EQ(10, processed);
+
+  // An integer part of two or more zeroes ("00", "000") is an octal prefix
+  // like "01", so a '.' or an exponent after it is trailing junk. A single
+  // "0" is still the integer part of a decimal number.
+  flags = StringToDoubleConverter::ALLOW_OCTALS;
+  CHECK_EQ(Single::NaN(), StrToF("00.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(Single::NaN(), StrToF("00e2", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(Single::NaN(), StrToF("-000.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
+
+  CHECK_EQ(0.5f, StrToF("0.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  CHECK_EQ(8.5f, StrToF("008.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  flags = StringToDoubleConverter::ALLOW_OCTALS |
+      StringToDoubleConverter::ALLOW_TRAILING_JUNK;
+  CHECK_EQ(0.0f, StrToF("00.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(2, processed);
+
+  CHECK_EQ(0.0f, StrToF("00e2", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(2, processed);
+
+  CHECK_EQ(-0.0f, StrToF("-000.5", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(4, processed);
+
+  CHECK_EQ(0.5f, StrToF("0.5", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  flags = StringToDoubleConverter::ALLOW_OCTALS |
+      StringToDoubleConverter::ALLOW_TRAILING_SPACES;
+  CHECK_EQ(0.0f, StrToF("00  ", flags, 1.0, &processed, &all_used));
+  CHECK(all_used);
+
+  CHECK_EQ(Single::NaN(), StrToF("00.5 ", flags, 1.0, &processed, &all_used));
+  CHECK_EQ(0, processed);
 }
 
 

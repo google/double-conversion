@@ -673,6 +673,8 @@ double StringToDoubleConverter::StringToIeee(
   }
 
   bool leading_zero = false;
+  // Set when the integer part has more zeroes after the first one ("00...").
+  bool extra_leading_zeros = false;
   if (*current == '0') {
     if (Advance(&current, separator_, 10, end)) {
       *processed_characters_count = static_cast<int>(current - input);
@@ -719,6 +721,7 @@ double StringToDoubleConverter::StringToIeee(
 
     // Ignore leading zeros in the integer part.
     while (*current == '0') {
+      extra_leading_zeros = true;
       if (Advance(&current, separator_, 10, end)) {
         *processed_characters_count = static_cast<int>(current - input);
         return SignedZero(sign);
@@ -749,7 +752,10 @@ double StringToDoubleConverter::StringToIeee(
     if (Advance(&current, separator_, 10, end)) goto parsing_done;
   }
 
-  if (significant_digits == 0) {
+  // A lone "0" is the integer part of a decimal such as "0.5", not an octal
+  // prefix. "00", "000", ... are octal integers like "01", so a '.' or an
+  // exponent after them is trailing junk.
+  if (significant_digits == 0 && !extra_leading_zeros) {
     octal = false;
   }
 
@@ -884,6 +890,11 @@ double StringToDoubleConverter::StringToIeee(
   }
 
   if (octal) {
+    if (buffer_pos == 0) {
+      // The integer part was all zeroes ("00", "000", ...).
+      *processed_characters_count = static_cast<int>(current - input);
+      return SignedZero(sign);
+    }
     double result;
     bool result_is_junk;
     char* start = buffer;
