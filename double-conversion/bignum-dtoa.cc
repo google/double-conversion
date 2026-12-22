@@ -86,6 +86,106 @@ static void GenerateCountedDigits(int count, int* decimal_point,
                                   Vector<char> buffer, int* length);
 
 
+// An exact dyadic can use integer decimal grids instead of the bignums.
+static bool TryShortestDyadic(uint64_t significand, int exponent,
+                              Vector<char> buffer, int* length,
+                              int* decimal_point) {
+  static const int kMaxFractionBits = 26;
+  static const uint64_t kPowersOfFive[] = {
+    1u,
+    5u,
+    25u,
+    125u,
+    625u,
+    3125u,
+    15625u,
+    78125u,
+    390625u,
+    1953125u,
+    9765625u,
+    48828125u,
+    244140625u,
+    1220703125u,
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00000001, 6bcc41e9),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00000007, 1afd498d),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00000023, 86f26fc1),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x000000b1, a2bc2ec5),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00000378, 2dace9d9),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00001158, e460913d),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x000056bc, 75e2d631),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x0001b1ae, 4d6e2ef5),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00087867, 8326eac9),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x002a5a05, 8fc295ed),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x00d3c21b, cecceda1),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x0422ca8b, 0a00a425),
+    DOUBLE_CONVERSION_UINT64_2PART_C(0x14adf4b7, 320334b9),
+  };
+  const uint64_t kMaxUint64 = ~static_cast<uint64_t>(0);
+  const int fraction_bits = -exponent;
+  if (fraction_bits <= 0 ||
+      fraction_bits > kMaxFractionBits + Double::kPhysicalSignificandSize) {
+    return false;
+  }
+
+  // First rule out the usual case without looping over the significand.
+  int removed = fraction_bits > kMaxFractionBits
+                    ? fraction_bits - kMaxFractionBits
+                    : 0;
+  if (significand & ((static_cast<uint64_t>(1) << removed) - 1)) return false;
+  significand >>= removed;
+  int scale = fraction_bits - removed;
+  while (scale > 0 && (significand & 1) == 0) {
+    significand >>= 1;
+    ++removed;
+    --scale;
+  }
+  if (scale == 0) return false;
+  const uint64_t power = kPowersOfFive[scale];
+  if (significand > kMaxUint64 / power) return false;
+
+  // v = significand * 5^scale * 10^-scale. After multiplying its
+  // symmetric binary rounding radius by 10^scale, it is exactly
+  // 5^scale / 2^(removed + 1). This is not an integer, so its
+  // floor accepts exactly the integer distances inside either boundary.
+  const uint64_t radius = power >> (removed + 1);
+  uint64_t quotient = significand * power;
+  uint64_t rounded = quotient;
+  uint64_t remainder = 0;
+  uint64_t step = 1;
+  int discarded = 0;
+  while (step <= kMaxUint64 / 10) {
+    const uint64_t next = quotient / 10;
+    remainder += (quotient - next * 10) * step;
+    const uint64_t next_step = step * 10;
+    const uint64_t upper_distance = next_step - remainder;
+    if (remainder > radius && upper_distance > radius) break;
+    // Use the closer decimal, breaking halfway ties towards even.
+    const bool round_up = upper_distance < remainder ||
+                          (upper_distance == remainder && (next & 1) != 0);
+    rounded = next + round_up;
+    quotient = next;
+    step = next_step;
+    ++discarded;
+  }
+  // The coarser grids are nested. Once neither adjacent point fits, no
+  // shorter grid can fit. Zero is never in the rounding interval of v > 0.
+  DOUBLE_CONVERSION_ASSERT(rounded != 0);
+  char reversed[20];
+  int digits = 0;
+  while (rounded != 0) {
+    reversed[digits++] = static_cast<char>('0' + rounded % 10);
+    rounded /= 10;
+  }
+  if (digits >= buffer.length()) return false;
+  for (int i = 0; i < digits; ++i) {
+    buffer[i] = reversed[digits - i - 1];
+  }
+  buffer[digits] = '\0';
+  *length = digits;
+  *decimal_point = digits + discarded - scale;
+  return true;
+}
+
 void BignumDtoa(double v, BignumDtoaMode mode, int requested_digits,
                 Vector<char> buffer, int* length, int* decimal_point) {
   DOUBLE_CONVERSION_ASSERT(v > 0);
@@ -110,6 +210,10 @@ void BignumDtoa(double v, BignumDtoaMode mode, int requested_digits,
     significand = Double(v).Significand();
     exponent = Double(v).Exponent();
     lower_boundary_is_closer = Double(v).LowerBoundaryIsCloser();
+  }
+  if (mode == BIGNUM_DTOA_SHORTEST && !lower_boundary_is_closer &&
+      TryShortestDyadic(significand, exponent, buffer, length, decimal_point)) {
+    return;
   }
   bool need_boundary_deltas =
       (mode == BIGNUM_DTOA_SHORTEST || mode == BIGNUM_DTOA_SHORTEST_SINGLE);

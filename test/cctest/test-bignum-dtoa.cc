@@ -55,6 +55,40 @@ static void TrimRepresentation(Vector<char> representation) {
 static const int kBufferSize = 100;
 
 
+TEST(BignumDtoaShortestDyadic) {
+  const struct {
+    double input;
+    const char* digits;
+    int point;
+  } cases[] = {
+    {2.20781707763671875, "22078170776367188", 1},
+    {1.81835174560546875, "18183517456054688", 1},
+    {3.94171905517578125, "39417190551757812", 1},
+    {1.0 / 131072, "762939453125", -5},
+    {999999.0 / 131072, "7629386901855469", 1},
+    {1048575.0 / 1048576, "9999990463256836", 0},
+    {1.5, "15", 1},
+    {0.125, "125", 0},
+    {0.9999999999999999, "9999999999999999", 0},
+    {1.0000000000000002, "10000000000000002", 1},
+    {9007199254740991.0, "9007199254740991", 16},
+    {2.2250738585072014e-308, "22250738585072014", -307},
+    {4.9406564584124654e-324, "5", -323},
+  };
+  char data[kBufferSize];
+  Vector<char> buffer(data, kBufferSize);
+  for (size_t i = 0; i < DOUBLE_CONVERSION_ARRAY_SIZE(cases); ++i) {
+    int length;
+    int point;
+    BignumDtoa(cases[i].input, BIGNUM_DTOA_SHORTEST, 0,
+              buffer, &length, &point);
+    CHECK_EQ(cases[i].digits, data);
+    CHECK_EQ(static_cast<int>(strlen(cases[i].digits)), length);
+    CHECK_EQ(cases[i].point, point);
+  }
+}
+
+
 TEST(BignumDtoaVariousDoubles) {
   char buffer_container[kBufferSize];
   Vector<char> buffer(buffer_container, kBufferSize);
