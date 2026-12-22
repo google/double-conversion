@@ -209,6 +209,40 @@ bool DoubleToStringConverter::ToShortestIeeeNumber(
 }
 
 
+// Compare the exact scaled binary64 with a half-integer without changing
+// the current floating-point rounding mode or generating digits again.
+static void AdjustEvenTie(double value, int decimal_scale,
+                          char* digits, int length) {
+  const Double d(value);
+  const int half_bit = -1 - d.Exponent() - decimal_scale;
+  if (half_bit < 0 || half_bit >= Double::kSignificandSize) return;
+
+  const uint64_t bit = static_cast<uint64_t>(1) << half_bit;
+  const uint64_t significand = d.Significand();
+  // This mask tests both an exact half (all lower bits are zero) and an
+  // even retained integer (the bit above the half is zero).
+  if ((significand & ((bit << 2) - 1)) != bit) return;
+
+  // At a negative decimal scale, also cancel the denominator's factors
+  // of 5. Multiplication and exact division by 5 preserve parity mod 4.
+  if (decimal_scale < 0) {
+    uint64_t odd = significand >> half_bit;
+    for (int i = decimal_scale; i < 0; ++i) {
+      if (odd % 5 != 0) return;
+      odd /= 5;
+    }
+  }
+
+  // Rounding upward from an even digit produces a nonzero odd digit
+  // without a carry. Correct only that digit, before final formatting.
+  DOUBLE_CONVERSION_ASSERT(length > 0 &&
+                           ((digits[length - 1] - '0') & 1) != 0);
+  if (length > 0 && ((digits[length - 1] - '0') & 1) != 0) {
+    --digits[length - 1];
+  }
+}
+
+
 bool DoubleToStringConverter::ToFixed(double value,
                                       int requested_digits,
                                       StringBuilder* result_builder) const {
@@ -234,6 +268,9 @@ bool DoubleToStringConverter::ToFixed(double value,
   DoubleToAscii(value, FIXED, requested_digits,
                 decimal_rep, kDecimalRepCapacity,
                 &sign, &decimal_rep_length, &decimal_point);
+  if ((flags_ & ROUND_HALF_TO_EVEN) != 0) {
+    AdjustEvenTie(value, requested_digits, decimal_rep, decimal_rep_length);
+  }
 
   bool unique_zero = ((flags_ & UNIQUE_ZERO) != 0);
   if (sign && (value != 0.0 || !unique_zero)) {
@@ -280,6 +317,10 @@ bool DoubleToStringConverter::ToExponential(
                   decimal_rep, kDecimalRepCapacity,
                   &sign, &decimal_rep_length, &decimal_point);
     DOUBLE_CONVERSION_ASSERT(decimal_rep_length <= requested_digits + 1);
+    if ((flags_ & ROUND_HALF_TO_EVEN) != 0) {
+      AdjustEvenTie(value, requested_digits + 1 - decimal_point,
+                    decimal_rep, decimal_rep_length);
+    }
 
     for (int i = decimal_rep_length; i < requested_digits + 1; ++i) {
       decimal_rep[i] = '0';
@@ -324,6 +365,10 @@ bool DoubleToStringConverter::ToPrecision(double value,
                 decimal_rep, kDecimalRepCapacity,
                 &sign, &decimal_rep_length, &decimal_point);
   DOUBLE_CONVERSION_ASSERT(decimal_rep_length <= precision);
+  if ((flags_ & ROUND_HALF_TO_EVEN) != 0) {
+    AdjustEvenTie(value, precision - decimal_point,
+                  decimal_rep, decimal_rep_length);
+  }
 
   bool unique_zero = ((flags_ & UNIQUE_ZERO) != 0);
   if (sign && (value != 0.0 || !unique_zero)) {

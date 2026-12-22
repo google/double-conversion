@@ -80,7 +80,8 @@ class DoubleToStringConverter {
     UNIQUE_ZERO = 8,
     NO_TRAILING_ZERO = 16,
     EMIT_TRAILING_DECIMAL_POINT_IN_EXPONENTIAL = 32,
-    EMIT_TRAILING_ZERO_AFTER_POINT_IN_EXPONENTIAL = 64
+    EMIT_TRAILING_ZERO_AFTER_POINT_IN_EXPONENTIAL = 64,
+    ROUND_HALF_TO_EVEN = 128
   };
 
   // Flags should be a bit-or combination of the possible Flags-enum.
@@ -106,6 +107,10 @@ class DoubleToStringConverter {
   //  - EMIT_TRAILING_ZERO_AFTER_POINT_IN_EXPONENTIAL: in addition to a trailing
   //    decimal point emits a trailing '0'-character. This flag requires the
   //    EMIT_TRAILING_DECIMAL_POINT_IN_EXPONENTIAL flag.
+  //
+  //  - ROUND_HALF_TO_EVEN: use ties-to-even for ToFixed, ToPrecision and
+  //    ToExponential with a specified digit count. Shortest modes and
+  //    the low-level DoubleToAscii entry point are unchanged.
   //
   // Infinity symbol and nan_symbol provide the string representation for these
   // special values. If the string is NULL and the special value is encountered
