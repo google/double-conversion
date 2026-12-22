@@ -117,6 +117,155 @@ inline bool ConsumeFirstCharacter(Char ch,
   const uint32_t first = CodeUnit(str[0]);
   return case_insensitivity ? ToLower(c) == ToLower(first) : c == first;
 }
+#if defined(DOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS)
+static const int kMaxShortDecimalChars = 15;
+
+// Read a short decimal without a digit separator. The caller has
+// already checked signs and symbols. Reuse the trimmed converter if the
+// decimal exponent is outside the exact floating-point shortcut.
+template <class Iterator>
+bool TryShortDecimal(Iterator start, Iterator end, bool allow_prefix,
+                     Iterator* parsed_end, double* result) {
+  Iterator current = start;
+  uint64_t significand = 0;
+  while (current != end) {
+    const unsigned digit = static_cast<unsigned>(*current - '0');
+    if (digit > 9) break;
+    significand = 10 * significand + digit;
+    ++current;
+  }
+  const Iterator integer_end = current;
+  Iterator fraction_start = current;
+  if (current != end && *current == '.') {
+    fraction_start = ++current;
+    while (current != end) {
+      const unsigned digit = static_cast<unsigned>(*current - '0');
+      if (digit > 9) break;
+      significand = 10 * significand + digit;
+      ++current;
+    }
+  }
+  const Iterator fraction_end = current;
+  const int fraction_length = static_cast<int>(fraction_end - fraction_start);
+  if (integer_end == start && fraction_length == 0) return false;
+
+  int exponent = -fraction_length;
+  if (current != end && (*current == 'e' || *current == 'E')) {
+    const Iterator mantissa_end = current++;
+    bool negative_exponent = false;
+    if (current != end && (*current == '+' || *current == '-')) {
+      negative_exponent = *current == '-';
+      ++current;
+    }
+    const Iterator exponent_digits = current;
+    int written_exponent = 0;
+    while (current != end) {
+      const unsigned digit = static_cast<unsigned>(*current - '0');
+      if (digit > 9) break;
+      // A written exponent this large is out of range even after the
+      // fractional digits and trailing zeros adjust it.
+      if (written_exponent < 1000) {
+        written_exponent = written_exponent * 10 + static_cast<int>(digit);
+      }
+      ++current;
+    }
+    // With trailing junk allowed, an incomplete exponent belongs to the
+    // suffix, not the mantissa.
+    if (current == exponent_digits) {
+      current = mantissa_end;
+    } else {
+      exponent += negative_exponent ? -written_exponent : written_exponent;
+    }
+  }
+  if (current != end && !allow_prefix) return false;
+  *parsed_end = current;
+
+  if (significand == 0) {
+    *result = 0.0;
+    return true;
+  }
+  const double value = static_cast<double>(significand);
+  if (exponent == 0) {
+    *result = value;
+    return true;
+  }
+  static const double kExactPowersOfTen[] = {
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
+    1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19,
+    1e20, 1e21, 1e22
+  };
+  const int power_count = DOUBLE_CONVERSION_ARRAY_SIZE(kExactPowersOfTen);
+  if (exponent > -power_count && exponent < power_count) {
+    *result = exponent < 0 ? value / kExactPowersOfTen[-exponent]
+                           : value * kExactPowersOfTen[exponent];
+    return true;
+  }
+
+  // These spans were already validated. Copy only when the usual converter
+  // is needed; remove leading zeros and fold trailing zeros into the exponent.
+  char digits[kMaxShortDecimalChars];
+  int size = 0;
+  for (Iterator it = start; it != integer_end; ++it) {
+    digits[size++] = static_cast<char>(*it);
+  }
+  for (Iterator it = fraction_start; it != fraction_end; ++it) {
+    digits[size++] = static_cast<char>(*it);
+  }
+  int first = 0;
+  while (digits[first] == '0') ++first;  // Significand is nonzero.
+  while (digits[size - 1] == '0') {
+    --size;
+    ++exponent;
+  }
+  *result = StrtodTrimmed(Vector<const char>(digits + first, size - first),
+                          exponent);
+  return true;
+}
+
+// A short token can use the specialized parser only if the original
+// scanner would reach its ordinary decimal branch.
+template <class Iterator>
+bool TryShortDoubleInput(Iterator input, int length, int flags, uc16 separator,
+                         const char* infinity_symbol, const char* nan_symbol,
+                         int* processed, double* result) {
+  if (separator != StringToDoubleConverter::kNoSeparator ||
+      (flags & StringToDoubleConverter::ALLOW_OCTALS) != 0) {
+    return false;
+  }
+  const Iterator end = input + length;
+  Iterator current = input;
+  bool negative = false;
+  if (*current == '+' || *current == '-') {
+    negative = *current == '-';
+    ++current;
+    if (current == end) return false;
+  }
+  if (end - current > kMaxShortDecimalChars) return false;
+  // Special symbols take precedence even when a matching first character
+  // is followed by a mismatch. Let the original scanner handle those cases.
+  const bool ignore_case =
+      (flags & StringToDoubleConverter::ALLOW_CASE_INSENSITIVITY) != 0;
+  if ((infinity_symbol != DOUBLE_CONVERSION_NULLPTR &&
+       ConsumeFirstCharacter(*current, infinity_symbol, ignore_case)) ||
+      (nan_symbol != DOUBLE_CONVERSION_NULLPTR &&
+       ConsumeFirstCharacter(*current, nan_symbol, ignore_case))) {
+    return false;
+  }
+
+  // Additional whitespace or radix flags have their own prefix semantics.
+  // Use the original scanner for those prefixes; plain decimals still fit.
+  const bool allow_prefix = flags == StringToDoubleConverter::ALLOW_TRAILING_JUNK;
+  Iterator parsed_end;
+  double converted;
+  if (!TryShortDecimal(current, end, allow_prefix, &parsed_end, &converted)) {
+    return false;
+  }
+  *processed = static_cast<int>(parsed_end - input);
+  *result = negative ? -converted : converted;
+  return true;
+}
+#endif
+
 }  // namespace
 
 // Maximum number of significant digits in decimal representation.
@@ -934,6 +1083,16 @@ double StringToDoubleConverter::StringToDouble(
     const char* buffer,
     int length,
     int* processed_characters_count) const {
+#if defined(DOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS)
+  if (length > 0 && length <= kMaxShortDecimalChars + 1) {
+    double converted;
+    if (TryShortDoubleInput(buffer, length, flags_, separator_,
+                            infinity_symbol_, nan_symbol_,
+                            processed_characters_count, &converted)) {
+      return converted;
+    }
+  }
+#endif
   return StringToIeee(buffer, length, true, processed_characters_count);
 }
 
@@ -942,6 +1101,16 @@ double StringToDoubleConverter::StringToDouble(
     const uc16* buffer,
     int length,
     int* processed_characters_count) const {
+#if defined(DOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS)
+  if (length > 0 && length <= kMaxShortDecimalChars + 1) {
+    double converted;
+    if (TryShortDoubleInput(buffer, length, flags_, separator_,
+                            infinity_symbol_, nan_symbol_,
+                            processed_characters_count, &converted)) {
+      return converted;
+    }
+  }
+#endif
   return StringToIeee(buffer, length, true, processed_characters_count);
 }
 
