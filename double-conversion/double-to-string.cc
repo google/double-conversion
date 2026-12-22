@@ -384,6 +384,40 @@ static BignumDtoaMode DtoaToBignumDtoaMode(
 }
 
 
+// Produce exactly the same counted digits as BignumDtoa for a positive,
+// exactly representable integer when the requested precision can hold it.
+static bool TryExactIntegerPrecision(double value,
+                                     int requested_digits,
+                                     Vector<char> buffer,
+                                     int* length,
+                                     int* point) {
+  // 2^63 is exactly representable; the cast is safe only below it.
+  const double kInt64Limit = 9223372036854775808.0;
+  if (value < 1.0 || value >= kInt64Limit) return false;
+  const int64_t integer = static_cast<int64_t>(value);
+  if (static_cast<double>(integer) != value) return false;
+
+  // At most 19 decimal digits fit in a positive int64_t.
+  char digits[19];
+  char* end = digits + sizeof(digits);
+  char* start = end;
+  uint64_t remaining = static_cast<uint64_t>(integer);
+  do {
+    *--start = static_cast<char>('0' + remaining % 10);
+    remaining /= 10;
+  } while (remaining != 0);
+  const int digit_count = static_cast<int>(end - start);
+  if (digit_count > requested_digits) return false;
+
+  std::copy(start, end, &buffer[0]);
+  std::fill(&buffer[digit_count], &buffer[requested_digits], '0');
+  buffer[requested_digits] = '\0';
+  *length = requested_digits;
+  *point = digit_count;
+  return true;
+}
+
+
 void DoubleToStringConverter::DoubleToAscii(double v,
                                             DtoaMode mode,
                                             int requested_digits,
@@ -445,6 +479,10 @@ void DoubleToStringConverter::DoubleToAscii(double v,
     case PRECISION:
       fast_worked = FastDtoa(v, FAST_DTOA_PRECISION, requested_digits,
                              vector, length, point);
+      if (!fast_worked) {
+        fast_worked = TryExactIntegerPrecision(v, requested_digits,
+                                               vector, length, point);
+      }
       break;
     default:
       fast_worked = false;
