@@ -2223,6 +2223,54 @@ static double StrToD(const char* str, int flags, double empty_string_value,
 }
 
 
+TEST(StringToDoubleShortDecimal) {
+  const StringToDoubleConverter converter(
+      StringToDoubleConverter::NO_FLAGS, 0.0, Double::NaN(), NULL, NULL);
+  const StringToDoubleConverter with_separator(
+      StringToDoubleConverter::NO_FLAGS, 0.0, Double::NaN(), NULL, NULL, '_');
+  const struct {
+    const char* text;
+    double expected;
+  } cases[] = {
+    {"-0.00", -0.0},
+    {".125", 0.125},
+    {"127.", 127.0},
+    {"00001234567890", 1234567890.0},
+    {"999999999999999", 999999999999999.0},
+    {"1234567890123456", 1234567890123456.0},
+    {"1.20e-8", 1.2e-8},
+    {"-123.4E+22", -123.4e22},
+    {"0.00001230e-30", 1.23e-35},
+    {"1.2300E-140", 1.23e-140},
+    {"1e308", 1e308},
+    {"1e-324", 0.0},
+    {"12e+312", Double::Infinity()},
+    {"-.000E+200", -0.0}
+  };
+
+  for (const auto& item : cases) {
+    const int length = static_cast<int>(strlen(item.text));
+    uc16 wide[16];
+    for (int i = 0; i < length; ++i) wide[i] = item.text[i];
+
+    int processed;
+    const uint64_t expected = Double(item.expected).AsUint64();
+    CHECK_EQ(expected, Double(converter.StringToDouble(
+        item.text, length, &processed)).AsUint64());
+    CHECK_EQ(length, processed);
+    CHECK_EQ(expected, Double(converter.StringToDouble(
+        wide, length, &processed)).AsUint64());
+    CHECK_EQ(length, processed);
+
+    // With the separator enabled, the original parser is used for the same
+    // inputs. None of these spellings contains this separator.
+    CHECK_EQ(expected, Double(with_separator.StringToDouble(
+        item.text, length, &processed)).AsUint64());
+    CHECK_EQ(length, processed);
+  }
+}
+
+
 TEST(StringToDoubleVarious) {
   int flags;
   int processed;
