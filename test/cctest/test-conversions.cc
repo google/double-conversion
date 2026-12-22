@@ -1324,6 +1324,53 @@ TEST(DoubleToPrecision) {
 }
 
 
+TEST(DoubleToStringRoundHalfToEven) {
+  typedef bool (DoubleToStringConverter::*Format)(double, int,
+                                                StringBuilder*) const;
+  struct Case {
+    Format format;
+    double value;
+    int digits;
+    const char* away;
+    const char* even;
+  };
+  const Case cases[] = {
+    {&DoubleToStringConverter::ToFixed, 0.25, 1, "0.3", "0.2"},
+    {&DoubleToStringConverter::ToFixed, -0.25, 1, "-0.3", "-0.2"},
+    {&DoubleToStringConverter::ToFixed, 0.75, 1, "0.8", "0.8"},
+    {&DoubleToStringConverter::ToFixed, 0.5, 0, "1", "0"},
+    {&DoubleToStringConverter::ToFixed, -0.5, 0, "-1", "-0"},
+    {&DoubleToStringConverter::ToPrecision, 250, 1, "3e+02", "2e+02"},
+    // The binary half-bit check agrees for 258, but it is not an exact
+    // decimal tie: the significand does not cancel the factors of five.
+    {&DoubleToStringConverter::ToPrecision, 258, 1, "3e+02", "3e+02"},
+    {&DoubleToStringConverter::ToExponential, 125, 1, "1.3e+02", "1.2e+02"},
+    {&DoubleToStringConverter::ToExponential, 9.5, 0, "1e+01", "1e+01"},
+  };
+  const int flags = DoubleToStringConverter::EMIT_POSITIVE_EXPONENT_SIGN;
+  const DoubleToStringConverter away(flags, NULL, NULL, 'e', -6, 21, 0, 0, 2);
+  const DoubleToStringConverter even(
+      flags | DoubleToStringConverter::ROUND_HALF_TO_EVEN,
+      NULL, NULL, 'e', -6, 21, 0, 0, 2);
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    const Case& c = cases[i];
+    char away_buffer[32];
+    char even_buffer[32];
+    StringBuilder away_builder(away_buffer, sizeof(away_buffer));
+    StringBuilder even_builder(even_buffer, sizeof(even_buffer));
+    CHECK((away.*c.format)(c.value, c.digits, &away_builder));
+    CHECK((even.*c.format)(c.value, c.digits, &even_builder));
+    CHECK_EQ(c.away, away_builder.Finalize());
+    CHECK_EQ(c.even, even_builder.Finalize());
+  }
+  char buffer[32];
+  StringBuilder builder(buffer, sizeof(buffer));
+  CHECK(even.ToShortest(0.25, &builder));
+  CHECK_EQ("0.25", builder.Finalize());
+}
+
+
 TEST(DoubleToStringMaximumResultLength) {
   const int kBufferSize = 512;
   char buffer[kBufferSize];
