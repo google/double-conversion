@@ -1324,6 +1324,37 @@ TEST(DoubleToPrecision) {
 }
 
 
+TEST(DoubleToPrecisionExactIntegerFallback) {
+  const struct {
+    double value;
+    int precision;
+    bool sign;
+    int point;
+    const char* digits;
+  } cases[] = {
+    {1000000000.0, 17, false, 10, "10000000000000000"},
+    {4503599627370495.5, 20, false, 16, "45035996273704955000"},
+    {4503599627370496.0, 20, false, 16, "45035996273704960000"},
+    {-9223372036854774784.0, 20, true, 19, "92233720368547747840"},
+    {9223372036854775808.0, 20, false, 19, "92233720368547758080"},
+    {-125.0, 2, true, 3, "13"},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    char buffer[21];
+    bool sign;
+    int length;
+    int point;
+    DoubleToStringConverter::DoubleToAscii(
+        cases[i].value, DoubleToStringConverter::PRECISION, cases[i].precision,
+        buffer, sizeof(buffer), &sign, &length, &point);
+    CHECK_EQ(cases[i].sign, sign);
+    CHECK_EQ(cases[i].precision, length);
+    CHECK_EQ(cases[i].point, point);
+    CHECK_EQ(cases[i].digits, buffer);
+  }
+}
+
+
 TEST(DoubleToStringMaximumResultLength) {
   const int kBufferSize = 512;
   char buffer[kBufferSize];
